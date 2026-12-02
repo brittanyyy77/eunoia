@@ -81,6 +81,7 @@ body{font-family:'Outfit',sans-serif;color:var(--warm);display:flex;align-items:
 .transcript .a{color:var(--accent);opacity:.8;margin-bottom:5px}
 .transcript .ph{color:rgba(252,231,243,.3);text-align:center;padding:16px 0;font-size:12px}
 .transcript .em{font-size:9px;padding:1px 6px;border-radius:6px;background:rgba(249,168,212,.1);color:var(--accent);margin-left:4px}
+.transcript .sys{color:rgba(249,168,212,.4);text-align:center;font-size:11px;padding:4px 0;font-style:italic}
 .input-row{width:100%;display:flex;gap:8px;align-items:center;margin:6px 0}
 .input-row input{flex:1;padding:10px 14px;border-radius:20px;border:1px solid rgba(249,168,212,.12);background:rgba(252,231,243,.04);color:var(--warm);font-size:13px;font-family:'Outfit',sans-serif;outline:none}
 .input-row input::placeholder{color:rgba(252,231,243,.25)}
@@ -206,6 +207,8 @@ var ws=null,sessionId=null,audioContext=null,mediaStream=null,processor=null;
 var bars=[];
 var currentEmotion='neutral';
 var endedSessionId=null;
+/* Track active TTS playback sources for interrupt stop */
+var activeTTSSources=[];
 
 /* Build waveform bars */
 (function(){var v=document.getElementById('viz');for(var i=0;i<18;i++){var b=document.createElement('div');b.className='bar';v.appendChild(b);bars.push(b);}})();
@@ -213,7 +216,9 @@ var endedSessionId=null;
 /* === WebSocket Connection === */
 function connectWS(){
   var proto=location.protocol==='https:'?'wss:':'ws:';
-  sessionId='call_'+Date.now()+'_'+Math.random().toString(36).substr(2,6);
+  if(!sessionId){
+    sessionId='call_'+Date.now()+'_'+Math.random().toString(36).substr(2,6);
+  }
   ws=new WebSocket(proto+'//'+location.host+'/ws/call/'+sessionId);
   ws.binaryType='arraybuffer';
 
@@ -235,6 +240,7 @@ function connectWS(){
   ws.onclose=function(){
     if(isInCall){
       document.getElementById('callStatus').textContent='reconnecting...';
+      /* Reconnect reuses same sessionId so server restores session */
       setTimeout(function(){if(isInCall)connectWS();},2000);
     }
   };
@@ -245,11 +251,25 @@ function handleEvent(msg){
   var d=msg.data||{};
 
   if(t==='audio_config'){
-    /* Store audio config for playback */
     window._audioConfig=d;
   }
+  else if(t==='reconnected'){
+    /* Server confirms reconnection: clear stale transcript, show system message */
+    var tr=document.getElementById('transcript');
+    tr.innerHTML='';
+    var turns=d.turns_preserved||0;
+    if(turns>0){
+      addSysMsg('reconnected \u00b7 '+turns+' turns preserved');
+    }
+    /* Restore emotion state */
+    if(d.last_emotion && EMOTION_LABELS[d.last_emotion]){
+      currentEmotion=d.last_emotion;
+      document.getElementById('emotionText').textContent=EMOTION_LABELS[currentEmotion];
+    }
+    document.getElementById('callStatus').textContent='connected';
+    document.getElementById('callStatus').classList.add('connected');
+  }
   else if(t==='audio_level'){
-    /* Real-time waveform from actual mic RMS */
     updateViz(d.level||0);
   }
   else if(t==='transcript'){
@@ -261,7 +281,6 @@ function handleEvent(msg){
     currentEmotion=d.emotion||'neutral';
     var label=EMOTION_LABELS[currentEmotion]||currentEmotion;
     document.getElementById('emotionText').textContent=label;
-    /* Update last user message with emotion tag */
     var msgs=document.querySelectorAll('.transcript .u');
     if(msgs.length>0){
       var last=msgs[msgs.length-1];
@@ -283,9 +302,14 @@ function handleEvent(msg){
     addMsg('a',d.text||'');
   }
   else if(t==='call_interrupted'){
-    /* Show brief interrupt indicator */
+    /* Stop all active TTS playback immediately */
+    stopAllTTS();
     document.getElementById('callStatus').textContent='interrupted';
     setTimeout(function(){document.getElementById('callStatus').textContent='connected';},1000);
+    /* Send interrupt_ack with server_ts so server can compute e2e latency */
+    if(ws&&ws.readyState===1&&d.server_ts){
+      ws.send(JSON.stringify({type:'interrupt_ack',server_ts:d.server_ts}));
+    }
   }
   else if(t==='call_ended'){
     endedSessionId=d.session_id||sessionId;
@@ -296,9 +320,16 @@ function handleEvent(msg){
   }
 }
 
+/* === Stop active TTS audio sources === */
+function stopAllTTS(){
+  activeTTSSources.forEach(function(src){
+    try{src.stop();}catch(e){}
+  });
+  activeTTSSources=[];
+}
+
 /* === Real Waveform from audio_level events === */
 function updateViz(level){
-  /* level is 0-1, distribute across bars with slight randomness for organic feel */
   bars.forEach(function(b){
     var h=Math.max(4, level * 38 * (0.5 + Math.random() * 0.8));
     b.style.height=h+'px';
@@ -338,7 +369,7 @@ function stopMic(){
   if(audioContext){audioContext.close();audioContext=null;}
 }
 
-/* === Audio Playback === */
+/* === Audio Playback with source tracking === */
 var playbackCtx=null;
 function playAudio(arrayBuffer){
   if(!playbackCtx)playbackCtx=new(window.AudioContext||window.webkitAudioContext)();
@@ -351,6 +382,12 @@ function playAudio(arrayBuffer){
   var src=playbackCtx.createBufferSource();
   src.buffer=buffer;
   src.connect(playbackCtx.destination);
+  /* Track active source for interrupt stop */
+  activeTTSSources.push(src);
+  src.onended=function(){
+    var idx=activeTTSSources.indexOf(src);
+    if(idx>-1)activeTTSSources.splice(idx,1);
+  };
   src.start();
 }
 
@@ -361,6 +398,7 @@ function acceptCall(){
   isInCall=true;
   callStart=Date.now();
   durTimer=setInterval(updateDuration,1000);
+  sessionId=null; /* Reset so connectWS generates a fresh one */
   connectWS();
   startPing();
 }
@@ -385,6 +423,7 @@ function doEndCall(){
   isInCall=false;
   if(durTimer){clearInterval(durTimer);durTimer=null;}
   stopMic();
+  stopAllTTS();
   if(ws){ws.close();ws=null;}
   var el=callStart?Math.floor((Date.now()-callStart)/1000):0;
   var mm=String(Math.floor(el/60)).padStart(2,'0');
@@ -395,7 +434,6 @@ function doEndCall(){
   document.getElementById('callEmotion').style.display='none';
   document.getElementById('callDuration').textContent='';
   resetViz();
-  /* Show post-call with link to review page */
   var sid=endedSessionId||sessionId;
   document.getElementById('postMsg').innerHTML='<a href="/call/summary/'+sid+'" style="color:var(--accent);text-decoration:underline">view call summary</a>';
   document.getElementById('postCall').style.display='block';
@@ -416,6 +454,7 @@ function returnToIncoming(){
   document.getElementById('returnBtn').style.display='none';
   document.getElementById('transcript').innerHTML='<div class="ph">waiting for you to speak...</div>';
   endedSessionId=null;
+  sessionId=null;
 }
 
 function toggleMute(){
@@ -429,7 +468,6 @@ function sendText(){
   if(!t)return;
   addMsg('u',t);
   inp.value='';
-  /* TODO: send text via WS for text-based input */
 }
 
 function addMsg(r,t){
@@ -437,6 +475,16 @@ function addMsg(r,t){
   if(tr.querySelector('.ph'))tr.innerHTML='';
   var d=document.createElement('div');
   d.className=r;
+  d.textContent=t;
+  tr.appendChild(d);
+  tr.scrollTop=tr.scrollHeight;
+}
+
+function addSysMsg(t){
+  var tr=document.getElementById('transcript');
+  if(tr.querySelector('.ph'))tr.innerHTML='';
+  var d=document.createElement('div');
+  d.className='sys';
   d.textContent=t;
   tr.appendChild(d);
   tr.scrollTop=tr.scrollHeight;
