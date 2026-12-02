@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Eunoia — Benchmark Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0a1a;--card:#111125;--border:rgba(167,139,250,.12);--accent:#a78bfa;--accent2:#67e8f9;--text:#e2e8f0;--dim:#64748b;--green:#86efac;--red:#fca5a5;--yellow:#fde68a}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padding:20px;min-height:100vh}
+.header{text-align:center;margin-bottom:32px}
+.header h1{font-size:24px;font-weight:600;color:var(--accent);letter-spacing:1px}
+.header p{font-size:13px;color:var(--dim);margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;max-width:1000px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px}
+.card h2{font-size:14px;color:var(--dim);text-transform:uppercase;letter-spacing:2px;margin-bottom:16px}
+.metric{margin-bottom:14px}
+.metric .label{font-size:12px;color:var(--dim);margin-bottom:2px}
+.metric .value{font-size:28px;font-weight:300;letter-spacing:1px}
+.metric .unit{font-size:13px;color:var(--dim);margin-left:2px}
+.metric .sub{font-size:11px;color:var(--dim);margin-top:2px}
+.bar-chart{display:flex;align-items:flex-end;gap:4px;height:60px;margin-top:12px}
+.bar-chart .bar{flex:1;background:linear-gradient(180deg,var(--accent),rgba(103,232,249,.4));border-radius:3px 3px 0 0;min-height:2px;transition:height .3s ease}
+.bar-chart .bar.fallback{background:linear-gradient(180deg,var(--yellow),rgba(253,230,138,.3))}
+.status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.status-dot.online{background:var(--green)}
+.status-dot.offline{background:var(--red)}
+.refresh-btn{display:block;margin:24px auto 0;padding:10px 24px;border-radius:20px;border:1px solid var(--border);background:rgba(167,139,250,.08);color:var(--accent);font-size:13px;cursor:pointer;font-family:'Outfit',sans-serif;transition:all .2s}
+.refresh-btn:hover{background:rgba(167,139,250,.15)}
+.refresh-btn:active{transform:scale(.97)}
+.last-updated{text-align:center;font-size:11px;color:var(--dim);margin-top:12px}
+.empty{text-align:center;color:var(--dim);font-size:13px;padding:20px 0}
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>εὔνοια Benchmark</h1>
+  <p>Real-time latency and performance metrics</p>
+</div>
+<div class="grid" id="grid">
+  <div class="card">
+    <h2>Sessions</h2>
+    <div class="metric"><div class="label"><span class="status-dot" id="statusDot"></span>Status</div><div class="value" id="sessionStatus">loading...</div></div>
+    <div class="metric"><div class="label">Active calls</div><div class="value" id="activeCalls">-</div></div>
+    <div class="metric"><div class="label">Completed calls</div><div class="value" id="completedCalls">-</div></div>
+  </div>
+  <div class="card">
+    <h2>ASR Latency</h2>
+    <div class="metric"><div class="label">Mode</div><div class="value" id="asrMode">-</div></div>
+    <div class="metric"><div class="label">Median</div><div class="value" id="asrMedian">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">P90</div><div class="value" id="asrP90">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">Fallback rate</div><div class="value" id="asrFallback">-</div></div>
+  </div>
+  <div class="card">
+    <h2>LLM First Sentence</h2>
+    <div class="metric"><div class="label">Median</div><div class="value" id="llmMedian">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">P90</div><div class="value" id="llmP90">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">Fastest</div><div class="value" id="llmMin">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">Total calls</div><div class="value" id="llmCalls">-</div></div>
+  </div>
+  <div class="card">
+    <h2>Interrupt Latency</h2>
+    <div class="metric"><div class="label">Voice detect → signal sent</div><div class="value" id="intMedian">-<span class="unit">ms</span></div><div class="sub">median</div></div>
+    <div class="metric"><div class="label">P90</div><div class="value" id="intP90">-<span class="unit">ms</span></div></div>
+    <div class="metric"><div class="label">Total interrupts</div><div class="value" id="intCount">-</div></div>
+  </div>
+</div>
+<button class="refresh-btn" onclick="loadStats()">Refresh</button>
+<div class="last-updated" id="lastUpdated"></div>
+<script>
+var autoRefresh = null;
+
+async function loadStats() {
+  try {
+    var resp = await fetch('/stats');
+    var d = await resp.json();
+    
+    // Sessions
+    var active = d.sessions ? d.sessions.active : 0;
+    var completed = d.sessions ? d.sessions.completed : 0;
+    document.getElementById('activeCalls').textContent = active;
+    document.getElementById('completedCalls').textContent = completed;
+    var dot = document.getElementById('statusDot');
+    var status = document.getElementById('sessionStatus');
+    if (active > 0) { dot.className = 'status-dot online'; status.textContent = 'In call'; }
+    else { dot.className = 'status-dot offline'; status.textContent = 'Idle'; }
+    
+    // ASR
+    if (d.transcriber) {
+      var t = d.transcriber;
+      document.getElementById('asrMode').textContent = t.mode || '-';
+      var local = t.local || {};
+      var cloud = t.cloud || {};
+      var primary = t.mode === 'hybrid' ? (local.count > 0 ? local : cloud) : (t.mode === 'local' ? local : cloud);
+      document.getElementById('asrMedian').innerHTML = (primary.median_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('asrP90').innerHTML = (primary.p90_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('asrFallback').textContent = t.fallback_rate || '0%';
+    }
+    
+    // LLM
+    if (d.llm && d.llm.first_sentence) {
+      var fs = d.llm.first_sentence;
+      document.getElementById('llmMedian').innerHTML = (fs.median_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('llmP90').innerHTML = (fs.p90_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('llmMin').innerHTML = (fs.min_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('llmCalls').textContent = d.llm.total_calls || '-';
+    }
+    
+    // Interrupt
+    if (d.interrupt) {
+      var i = d.interrupt;
+      document.getElementById('intMedian').innerHTML = (i.median_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('intP90').innerHTML = (i.p90_ms || '-') + '<span class="unit">ms</span>';
+      document.getElementById('intCount').textContent = i.count || '0';
+    }
+    
+    document.getElementById('lastUpdated').textContent = 'Last updated: ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById('sessionStatus').textContent = 'Error';
+    document.getElementById('statusDot').className = 'status-dot offline';
+  }
+}
+
+loadStats();
+autoRefresh = setInterval(loadStats, 5000);
+</script>
+</body>
+</html>
