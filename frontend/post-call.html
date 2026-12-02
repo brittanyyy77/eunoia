@@ -23,8 +23,10 @@ body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padd
 .mood-option:hover{border-color:var(--accent);color:var(--accent)}
 .mood-option.active{background:rgba(249,168,212,.18);border-color:var(--accent);color:var(--accent)}
 .mood-hint{font-size:11px;color:var(--dim);margin-top:8px}
-.mood-saved{font-size:11px;color:var(--accent);margin-top:4px;opacity:0;transition:opacity .3s}
-.mood-saved.show{opacity:1}
+.mood-status{font-size:11px;margin-top:4px;opacity:0;transition:opacity .3s}
+.mood-status.show{opacity:1}
+.mood-status.success{color:var(--accent)}
+.mood-status.error{color:var(--red)}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px}
 .card h3{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:2px;margin-bottom:12px}
 .timeline{position:relative;padding-left:20px}
@@ -102,7 +104,7 @@ function renderSummary(d){
     html+='<button class="'+cls+'" data-mood="'+m+'" onclick="selectMood(this)">'+MOOD_EMOJIS[m]+' '+(MOOD_LABELS[m]||m)+'</button>';
   });
   html+='</div>';
-  html+='<div class="mood-saved" id="moodSaved">saved ✓</div>';
+  html+='<div class="mood-status" id="moodStatus"></div>';
   html+='</div>';
 
   if(breakpoints.length>0){
@@ -147,6 +149,14 @@ function renderSummary(d){
   document.getElementById('wrap').innerHTML=html;
 }
 
+function showMoodStatus(text, isError){
+  var el=document.getElementById('moodStatus');
+  if(!el)return;
+  el.textContent=text;
+  el.className='mood-status show '+(isError?'error':'success');
+  setTimeout(function(){el.classList.remove('show');},2500);
+}
+
 async function selectMood(btn){
   document.querySelectorAll('.mood-option').forEach(function(b){b.classList.remove('active');});
   btn.classList.add('active');
@@ -154,7 +164,6 @@ async function selectMood(btn){
   var badge=document.getElementById('moodBadge');
   if(badge)badge.innerHTML='<span class="mood-emoji">'+(MOOD_EMOJIS[mood]||'🙂')+'</span> mostly '+(MOOD_LABELS[mood]||mood);
   
-  // Persist to backend
   try{
     var resp=await fetch('/api/call/summary/'+sessionId+'/mood',{
       method:'POST',
@@ -162,14 +171,13 @@ async function selectMood(btn){
       body:JSON.stringify({mood:mood})
     });
     if(resp.ok){
-      var saved=document.getElementById('moodSaved');
-      if(saved){
-        saved.classList.add('show');
-        setTimeout(function(){saved.classList.remove('show');},2000);
-      }
+      showMoodStatus('saved ✓', false);
+    }else{
+      var err=await resp.json().catch(function(){return {};});
+      showMoodStatus('failed to save: '+(err.error||'unknown error'), true);
     }
   }catch(e){
-    console.error('Failed to save mood:',e);
+    showMoodStatus('failed to save: network error', true);
   }
 }
 
