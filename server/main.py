@@ -3,6 +3,7 @@ import json
 import asyncio
 import logging
 import time as _time
+import collections
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -28,9 +29,12 @@ session_manager = SessionManager()
 INTERRUPT_RMS_THRESHOLD = float(os.getenv("INTERRUPT_RMS_THRESHOLD", "0.03"))
 INTERRUPT_CONSECUTIVE = int(os.getenv("INTERRUPT_CONSECUTIVE", "2"))
 INTERRUPT_COOLDOWN = float(os.getenv("INTERRUPT_COOLDOWN", "0.5"))
-AUDIO_LEVEL_INTERVAL = float(os.getenv("AUDIO_LEVEL_INTERVAL", "0.1"))  # send audio_level every N seconds
+AUDIO_LEVEL_INTERVAL = float(os.getenv("AUDIO_LEVEL_INTERVAL", "0.1"))
+RMS_SMOOTH_WINDOW = int(os.getenv("RMS_SMOOTH_WINDOW", "5"))  # moving average window size
 
-_interrupt_latencies = []
+# Latency tracking
+_interrupt_detect_latencies = []   # voice detect -> interrupt signal sent (server-side)
+_interrupt_e2e_latencies = []      # voice detect -> TTS actually stopped on client (round-trip)
 
 
 @asynccontextmanager
@@ -92,22 +96,28 @@ async def call_summary_api(session_id: str):
     return JSONResponse({"error": "session not found"}, status_code=404)
 
 
-def _interrupt_stats() -> dict:
-    if not _interrupt_latencies:
+def _stat_summary(times):
+    if not times:
         return {"count": 0}
     import statistics
     return {
-        "count": len(_interrupt_latencies),
-        "median_ms": round(statistics.median(_interrupt_latencies)),
-        "mean_ms": round(statistics.mean(_interrupt_latencies)),
-        "min_ms": round(min(_interrupt_latencies)),
-        "max_ms": round(max(_interrupt_latencies)),
-        "p90_ms": round(sorted(_interrupt_latencies)[int(len(_interrupt_latencies) * 0.9)]) if len(_interrupt_latencies) >= 10 else None,
+        "count": len(times),
+        "median_ms": round(statistics.median(times)),
+        "mean_ms": round(statistics.mean(times)),
+        "min_ms": round(min(times)),
+        "max_ms": round(max(times)),
+        "p90_ms": round(sorted(times)[int(len(times) * 0.9)]) if len(times) >= 10 else None,
+    }
+
+
+def _interrupt_stats() -> dict:
+    return {
+        "server_side": _stat_summary(_interrupt_detect_latencies),
+        "end_to_end": _stat_summary(_interrupt_e2e_latencies),
     }
 
 
 def _compute_rms(audio_bytes: bytes) -> float:
-    """Compute RMS energy from raw PCM16 audio bytes."""
     import numpy as np
     try:
         audio_data = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32)
@@ -121,34 +131,18 @@ def _compute_rms(audio_bytes: bytes) -> float:
 
 @app.websocket("/ws/call/{session_id}")
 async def voice_call(websocket: WebSocket, session_id: str):
-    """Streaming pipeline voice call with unified WebSocket event layer.
-    
-    All events follow a consistent format:
-    {
-        "type": "<event_type>",
-        "call_id": "<session_id>",
-        "data": { ... }
-    }
+    """Streaming pipeline voice call with unified event layer.
     
     Server -> Client events:
-        audio_config      - TTS sample rate and format, sent on connect
-        audio_level       - Real-time mic RMS level for waveform visualization
-        transcript        - User speech transcription (partial or final)
-        emotion_update    - Detected emotion from user's voice
-        speaking_start    - AI begins speaking
-        speaking_end      - AI finished speaking
-        response_chunk    - One sentence of AI reply text (streaming)
-        tts_start         - TTS audio for one sentence begins
-        tts_chunk_end     - TTS audio for one sentence ends
-        audio_end         - Full AI response complete
-        call_interrupted  - User interrupted AI mid-speech
-        call_ended        - Call has ended, includes session_id for post-call page
-        error             - Something went wrong
+        audio_config, audio_level, transcript, emotion_update,
+        speaking_start, speaking_end, response_chunk, tts_start, tts_end,
+        audio_end, call_interrupted, call_ended, reconnected, error
     
     Client -> Server events:
-        end_call          - User hangs up
-        user_interrupt    - Frontend-triggered interrupt
-        ping              - Keepalive
+        end_call, user_interrupt, interrupt_ack, ping
+    
+    interrupt_ack: client sends this after stopping TTS playback,
+    with {server_ts} echoed back so we can compute end-to-end latency.
     """
     await websocket.accept()
     logger.info(f"Voice call connected: {session_id}")
@@ -166,11 +160,14 @@ async def voice_call(websocket: WebSocket, session_id: str):
     speaking_start_time = 0.0
     first_loud_chunk_time = 0.0
     last_audio_level_time = 0.0
+    # RMS smoothing: moving average over last N samples
+    rms_buffer = collections.deque(maxlen=RMS_SMOOTH_WINDOW)
 
+    # Check if this is a reconnection
+    is_reconnect = session.websocket is not None or len(session.history) > 0
     session.websocket = websocket
 
     def _evt(event_type: str, data: dict = None) -> dict:
-        """Build a unified event message."""
         msg = {"type": event_type, "call_id": session_id}
         if data:
             msg["data"] = data
@@ -178,8 +175,15 @@ async def voice_call(websocket: WebSocket, session_id: str):
 
     try:
         await websocket.send_json(_evt("audio_config", tts_engine.get_audio_config()))
+        # If reconnecting, tell client to clear stale UI and send transcript count
+        if is_reconnect:
+            await websocket.send_json(_evt("reconnected", {
+                "turns_preserved": len(session.history),
+                "last_emotion": session.last_emotion,
+            }))
+            logger.info(f"Session {session_id} reconnected, {len(session.history)} turns preserved")
     except Exception as e:
-        logger.error(f"Failed to send audio config: {e}")
+        logger.error(f"Failed to send initial config: {e}")
 
     def check_interrupt(audio_bytes: bytes) -> bool:
         nonlocal interrupt_counter, first_loud_chunk_time
@@ -200,13 +204,16 @@ async def voice_call(websocket: WebSocket, session_id: str):
         interrupted = True
         is_speaking = False
         now = _time.monotonic()
+        detect_latency_ms = 0
         if first_loud_chunk_time > 0:
-            latency_ms = (now - first_loud_chunk_time) * 1000
-            _interrupt_latencies.append(latency_ms)
-            logger.info(f"Interrupt latency: {latency_ms:.0f}ms")
-            await websocket.send_json(_evt("call_interrupted", {"latency_ms": round(latency_ms)}))
-        else:
-            await websocket.send_json(_evt("call_interrupted", {}))
+            detect_latency_ms = round((now - first_loud_chunk_time) * 1000)
+            _interrupt_detect_latencies.append(detect_latency_ms)
+            logger.info(f"Interrupt detect latency: {detect_latency_ms}ms")
+        # Send interrupt with server timestamp so client can echo it back for e2e measurement
+        await websocket.send_json(_evt("call_interrupted", {
+            "detect_latency_ms": detect_latency_ms,
+            "server_ts": now,  # client echoes this back in interrupt_ack
+        }))
         interrupt_counter = 0
         first_loud_chunk_time = 0.0
         interrupt_cooldown_time = now
@@ -225,13 +232,19 @@ async def voice_call(websocket: WebSocket, session_id: str):
             if "bytes" in data:
                 audio_chunk = data["bytes"]
 
-                # Send real-time audio level for waveform visualization
+                # RMS smoothing: moving average
+                raw_rms = _compute_rms(audio_chunk)
+                rms_buffer.append(raw_rms)
+                smooth_rms = sum(rms_buffer) / len(rms_buffer)
+
+                # Send smoothed audio level for waveform visualization
                 now = _time.monotonic()
                 if now - last_audio_level_time >= AUDIO_LEVEL_INTERVAL:
-                    rms = _compute_rms(audio_chunk)
-                    # Normalize to 0-1 range (clamp at 0.15 as practical max for speech)
-                    level = min(rms / 0.15, 1.0)
-                    await websocket.send_json(_evt("audio_level", {"level": round(level, 3), "rms": round(rms, 4)}))
+                    level = min(smooth_rms / 0.15, 1.0)
+                    await websocket.send_json(_evt("audio_level", {
+                        "level": round(level, 3),
+                        "rms": round(smooth_rms, 4),
+                    }))
                     last_audio_level_time = now
                 
                 if is_speaking:
@@ -247,13 +260,11 @@ async def voice_call(websocket: WebSocket, session_id: str):
                 if result and result.get("text"):
                     emotion = await emotion_analyzer.analyze(transcriber.get_audio_buffer())
 
-                    # Send transcript event
                     await websocket.send_json(_evt("transcript", {
                         "text": result["text"],
                         "is_final": result.get("is_final", False),
                     }))
 
-                    # Send emotion_update event separately
                     if emotion:
                         await websocket.send_json(_evt("emotion_update", {
                             "emotion": emotion.get("emotion", "neutral"),
@@ -303,14 +314,23 @@ async def voice_call(websocket: WebSocket, session_id: str):
 
             elif "text" in data:
                 msg = json.loads(data["text"])
-                if msg.get("type") == "end_call":
+                msg_type = msg.get("type", "")
+
+                if msg_type == "end_call":
                     await websocket.send_json(_evt("call_ended", {"session_id": session_id}))
                     break
-                elif msg.get("type") == "ping":
+                elif msg_type == "ping":
                     await websocket.send_json({"type": "pong"})
-                elif msg.get("type") == "user_interrupt":
+                elif msg_type == "user_interrupt":
                     if is_speaking:
                         await do_interrupt()
+                elif msg_type == "interrupt_ack":
+                    # Client reports when TTS actually stopped playing
+                    server_ts = msg.get("server_ts", 0)
+                    if server_ts > 0:
+                        e2e_ms = round((_time.monotonic() - server_ts) * 1000)
+                        _interrupt_e2e_latencies.append(e2e_ms)
+                        logger.info(f"Interrupt e2e latency: {e2e_ms}ms (detect -> TTS stopped on client)")
 
     except WebSocketDisconnect:
         logger.info(f"Voice call disconnected: {session_id}")
