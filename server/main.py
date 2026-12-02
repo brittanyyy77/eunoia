@@ -2,6 +2,7 @@ import os
 import json
 import asyncio
 import logging
+import time as _time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -26,7 +27,10 @@ session_manager = SessionManager()
 
 INTERRUPT_RMS_THRESHOLD = float(os.getenv("INTERRUPT_RMS_THRESHOLD", "0.03"))
 INTERRUPT_CONSECUTIVE = int(os.getenv("INTERRUPT_CONSECUTIVE", "2"))
-INTERRUPT_COOLDOWN = float(os.getenv("INTERRUPT_COOLDOWN", "0.5"))  # seconds after interrupt before accepting new audio
+INTERRUPT_COOLDOWN = float(os.getenv("INTERRUPT_COOLDOWN", "0.5"))
+
+# Global interrupt latency tracking
+_interrupt_latencies = []
 
 
 @asynccontextmanager
@@ -53,9 +57,15 @@ async def index():
 
 @app.get("/stats")
 async def stats():
-    """Latency statistics endpoint for benchmarking."""
-    result = {"sessions": {"active": len(session_manager.list_sessions()), "completed": len(session_manager.list_completed_sessions())}}
-    # Grab stats from any active session's components
+    """Latency statistics endpoint for benchmarking and the dashboard."""
+    import statistics
+    result = {
+        "sessions": {
+            "active": len(session_manager.list_sessions()),
+            "completed": len(session_manager.list_completed_sessions()),
+        },
+        "interrupt": _interrupt_stats(),
+    }
     for sid in session_manager.list_sessions():
         session = session_manager.get_session(sid)
         if session:
@@ -65,18 +75,43 @@ async def stats():
     return JSONResponse(result)
 
 
+@app.get("/stats/dashboard")
+async def stats_dashboard():
+    """Serve the benchmark visualization dashboard."""
+    return FileResponse("frontend/dashboard.html")
+
+
+@app.get("/call/summary/{session_id}")
+async def call_summary_page(session_id: str):
+    """Serve the post-call review page."""
+    return FileResponse("frontend/post-call.html")
+
+
+@app.get("/api/call/summary/{session_id}")
+async def call_summary_api(session_id: str):
+    """API: get call summary data for the post-call review page."""
+    summary = session_manager.get_completed_session(session_id)
+    if summary:
+        return JSONResponse(summary)
+    return JSONResponse({"error": "session not found"}, status_code=404)
+
+
+def _interrupt_stats() -> dict:
+    if not _interrupt_latencies:
+        return {"count": 0}
+    import statistics
+    return {
+        "count": len(_interrupt_latencies),
+        "median_ms": round(statistics.median(_interrupt_latencies)),
+        "mean_ms": round(statistics.mean(_interrupt_latencies)),
+        "min_ms": round(min(_interrupt_latencies)),
+        "max_ms": round(max(_interrupt_latencies)),
+        "p90_ms": round(sorted(_interrupt_latencies)[int(len(_interrupt_latencies) * 0.9)]) if len(_interrupt_latencies) >= 10 else None,
+    }
+
+
 @app.websocket("/ws/call/{session_id}")
 async def voice_call(websocket: WebSocket, session_id: str):
-    """Streaming pipeline voice call with improved interrupt handling.
-    
-    Interrupt architecture (v3):
-    - Frontend ALWAYS sends audio, even during AI speech
-    - Server runs RMS energy detection on every incoming chunk
-    - Consecutive loud chunks trigger interrupt
-    - After interrupt: cooldown period before processing new transcription
-      (prevents echo of AI's last words from being transcribed)
-    - Frontend can also send explicit user_interrupt message
-    """
     await websocket.accept()
     logger.info(f"Voice call connected: {session_id}")
 
@@ -89,7 +124,11 @@ async def voice_call(websocket: WebSocket, session_id: str):
     is_speaking = False
     interrupted = False
     interrupt_counter = 0
-    interrupt_time = 0.0  # timestamp of last interrupt
+    interrupt_cooldown_time = 0.0
+    # Track when AI started speaking for interrupt latency measurement
+    speaking_start_time = 0.0
+    # Track when first loud chunk was detected (start of interrupt attempt)
+    first_loud_chunk_time = 0.0
 
     session.websocket = websocket
 
@@ -99,9 +138,8 @@ async def voice_call(websocket: WebSocket, session_id: str):
         logger.error(f"Failed to send audio config: {e}")
 
     def check_interrupt(audio_bytes: bytes) -> bool:
-        nonlocal interrupt_counter
+        nonlocal interrupt_counter, first_loud_chunk_time
         import numpy as np
-        import time as _time
         try:
             audio_data = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32)
             audio_data /= 32768.0
@@ -110,34 +148,40 @@ async def voice_call(websocket: WebSocket, session_id: str):
             rms = float(np.sqrt(np.mean(audio_data**2)))
             if rms > INTERRUPT_RMS_THRESHOLD:
                 interrupt_counter += 1
+                if interrupt_counter == 1:
+                    first_loud_chunk_time = _time.monotonic()
                 if interrupt_counter >= INTERRUPT_CONSECUTIVE:
-                    logger.info(f"User interrupt detected! RMS={rms:.4f}, consecutive={interrupt_counter}")
                     return True
             else:
                 interrupt_counter = 0
+                first_loud_chunk_time = 0.0
             return False
         except Exception:
             return False
 
     async def do_interrupt():
-        """Handle interrupt: stop AI, notify frontend, set cooldown."""
-        nonlocal interrupted, is_speaking, interrupt_counter, interrupt_time
-        import time as _time
+        nonlocal interrupted, is_speaking, interrupt_counter, interrupt_cooldown_time, first_loud_chunk_time
         interrupted = True
         is_speaking = False
+        now = _time.monotonic()
+        
+        # Measure interrupt latency: from first loud chunk detection to interrupt signal sent
+        if first_loud_chunk_time > 0:
+            latency_ms = (now - first_loud_chunk_time) * 1000
+            _interrupt_latencies.append(latency_ms)
+            logger.info(f"Interrupt latency: {latency_ms:.0f}ms (voice detect -> signal sent)")
+        
         interrupt_counter = 0
-        interrupt_time = _time.monotonic()
+        first_loud_chunk_time = 0.0
+        interrupt_cooldown_time = now
         transcriber.clear_buffer()
-        logger.info("Interrupt: stopping AI, cooldown started")
         await websocket.send_json({"type": "interrupt"})
         await websocket.send_json({"type": "speaking_end"})
 
     def in_cooldown() -> bool:
-        """Check if we're still in post-interrupt cooldown (echo prevention)."""
-        import time as _time
-        if interrupt_time == 0.0:
+        if interrupt_cooldown_time == 0.0:
             return False
-        return (_time.monotonic() - interrupt_time) < INTERRUPT_COOLDOWN
+        return (_time.monotonic() - interrupt_cooldown_time) < INTERRUPT_COOLDOWN
 
     try:
         while True:
@@ -147,21 +191,17 @@ async def voice_call(websocket: WebSocket, session_id: str):
                 audio_chunk = data["bytes"]
                 
                 if is_speaking:
-                    # AI is talking — check for user interrupt
                     if check_interrupt(audio_chunk):
                         await do_interrupt()
                     continue
 
-                # Post-interrupt cooldown: discard audio to prevent echo transcription
                 if in_cooldown():
                     continue
 
-                # Normal listening mode
                 result = await transcriber.process_chunk(audio_chunk)
 
                 if result and result.get("text"):
                     emotion = await emotion_analyzer.analyze(transcriber.get_audio_buffer())
-
                     transcript_msg = {"type": "transcript", "text": result["text"], "is_final": result.get("is_final", False), "emotion": emotion}
                     await websocket.send_json(transcript_msg)
 
@@ -173,6 +213,8 @@ async def voice_call(websocket: WebSocket, session_id: str):
                         is_speaking = True
                         interrupted = False
                         interrupt_counter = 0
+                        first_loud_chunk_time = 0.0
+                        speaking_start_time = _time.monotonic()
                         transcriber.clear_buffer()
                         await websocket.send_json({"type": "speaking_start"})
 
@@ -181,7 +223,6 @@ async def voice_call(websocket: WebSocket, session_id: str):
 
                         async for sentence in llm_client.chat_stream(result["text"], emotion=emotion, history=session.get_history()):
                             if interrupted:
-                                logger.info(f"LLM interrupted at sentence {sentence_index}")
                                 break
                             full_response += sentence
                             sentence_index += 1
@@ -189,7 +230,6 @@ async def voice_call(websocket: WebSocket, session_id: str):
                             await websocket.send_json({"type": "tts_start"})
                             async for tts_chunk in tts_engine.synthesize_stream(sentence):
                                 if interrupted:
-                                    logger.info("TTS interrupted mid-stream")
                                     break
                                 await websocket.send_bytes(tts_chunk)
                             await websocket.send_json({"type": "tts_chunk_end"})
@@ -209,6 +249,8 @@ async def voice_call(websocket: WebSocket, session_id: str):
             elif "text" in data:
                 msg = json.loads(data["text"])
                 if msg.get("type") == "end_call":
+                    # Send session_id so frontend can redirect to post-call page
+                    await websocket.send_json({"type": "call_ended", "session_id": session_id})
                     break
                 elif msg.get("type") == "ping":
                     await websocket.send_json({"type": "pong"})
