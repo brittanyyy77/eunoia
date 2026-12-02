@@ -1,0 +1,11 @@
+services:
+  eunoia:
+    build: .
+    container_name: eunoia
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8443}:${PORT:-8443}"
+    env_file:
+      - .env
+    volumes:
+      - ./certs:/certs:ro
