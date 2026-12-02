@@ -6,7 +6,7 @@
 <title>Eunoia — Call Review</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0a0a1a;--card:#111125;--border:rgba(167,139,250,.12);--accent:#a78bfa;--accent2:#67e8f9;--text:#e2e8f0;--dim:#64748b;--green:#86efac;--red:#fca5a5;--yellow:#fde68a;--tender:#f9a8d4;--warm:#fef3c7}
+:root{--bg:#1a0f14;--card:#241620;--border:rgba(249,168,212,.12);--accent:#f9a8d4;--accent2:#fce7f3;--text:#fce7f3;--dim:#9f7a8e;--green:#86efac;--red:#fca5a5;--yellow:#fde68a;--tender:#f9a8d4}
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padding:20px 16px 40px;min-height:100vh}
 .wrap{max-width:440px;margin:0 auto}
@@ -15,28 +15,25 @@ body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padd
 .hero-title{font-family:'Playfair Display',serif;font-size:28px;color:var(--accent);margin:8px 0 4px;letter-spacing:1px}
 .hero-duration{font-size:36px;font-weight:300;letter-spacing:3px;color:var(--text);opacity:.8}
 .hero-sub{font-size:13px;color:var(--dim);margin-top:4px}
-
 .mood-section{text-align:center;margin:20px 0}
-.mood-badge{display:inline-flex;align-items:center;gap:8px;padding:8px 20px;background:rgba(167,139,250,.08);border:1px solid var(--border);border-radius:24px;font-size:14px;color:var(--accent)}
+.mood-badge{display:inline-flex;align-items:center;gap:8px;padding:8px 20px;background:rgba(249,168,212,.08);border:1px solid var(--border);border-radius:24px;font-size:14px;color:var(--accent)}
 .mood-emoji{font-size:20px}
 .mood-select{display:flex;justify-content:center;gap:8px;margin-top:12px;flex-wrap:wrap}
 .mood-option{padding:6px 14px;border-radius:16px;border:1px solid var(--border);background:transparent;color:var(--dim);font-size:12px;cursor:pointer;font-family:'Outfit',sans-serif;transition:all .2s}
 .mood-option:hover{border-color:var(--accent);color:var(--accent)}
-.mood-option.active{background:rgba(167,139,250,.15);border-color:var(--accent);color:var(--accent)}
+.mood-option.active{background:rgba(249,168,212,.18);border-color:var(--accent);color:var(--accent)}
 .mood-hint{font-size:11px;color:var(--dim);margin-top:8px}
-
+.mood-saved{font-size:11px;color:var(--accent);margin-top:4px;opacity:0;transition:opacity .3s}
+.mood-saved.show{opacity:1}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:14px}
 .card h3{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:2px;margin-bottom:12px}
-
 .timeline{position:relative;padding-left:20px}
 .timeline::before{content:'';position:absolute;left:6px;top:4px;bottom:4px;width:1px;background:var(--border)}
 .tl-item{position:relative;margin-bottom:12px;padding-left:12px}
-.tl-item::before{content:'';position:absolute;left:-17px;top:6px;width:8px;height:8px;border-radius:50%;border:2px solid var(--accent);background:var(--bg)}
-.tl-item.negative::before{border-color:var(--red)}
+.tl-item::before{content:'';position:absolute;left:-17px;top:6px;width:8px;height:8px;border-radius:50%;border:2px solid var(--red);background:var(--bg)}
 .tl-item .tl-time{font-size:11px;color:var(--dim)}
 .tl-item .tl-shift{font-size:13px;margin-top:2px}
 .tl-item .tl-trigger{font-size:12px;color:var(--dim);font-style:italic;margin-top:2px}
-
 .transcript-list{max-height:300px;overflow-y:auto;padding-right:4px}
 .transcript-list::-webkit-scrollbar{width:3px}
 .transcript-list::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
@@ -45,19 +42,14 @@ body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padd
 .msg .msg-role.user{color:var(--accent2)}
 .msg .msg-role.assistant{color:var(--accent)}
 .msg .msg-text{font-size:13px;line-height:1.5}
-.msg .msg-emotion{display:inline-block;font-size:10px;padding:2px 8px;border-radius:8px;background:rgba(167,139,250,.1);color:var(--accent);margin-left:6px}
-
+.msg .msg-emotion{display:inline-block;font-size:10px;padding:2px 8px;border-radius:8px;background:rgba(249,168,212,.12);color:var(--accent);margin-left:6px}
 .diary-block{white-space:pre-wrap;font-size:13px;line-height:1.7;color:var(--text);opacity:.85;font-family:'Outfit',monospace}
-
 .actions{display:flex;gap:10px;margin-top:20px;justify-content:center;flex-wrap:wrap}
 .action-btn{padding:12px 24px;border-radius:24px;border:none;font-size:14px;font-weight:500;cursor:pointer;font-family:'Outfit',sans-serif;transition:all .2s}
 .action-btn:active{transform:scale(.97)}
-.action-btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--bg)}
+.action-btn.primary{background:linear-gradient(135deg,#f9a8d4,#fbcfe8);color:var(--bg)}
 .action-btn.secondary{background:transparent;border:1px solid var(--border);color:var(--accent)}
-.action-btn.text-chat{background:rgba(103,232,249,.1);border:1px solid rgba(103,232,249,.2);color:var(--accent2)}
-
 .callback-msg{text-align:center;font-size:13px;color:var(--dim);font-style:italic;margin:16px 0 8px}
-
 .empty{text-align:center;padding:40px 0;color:var(--dim)}
 </style>
 </head>
@@ -66,120 +58,124 @@ body{background:var(--bg);color:var(--text);font-family:'Outfit',sans-serif;padd
   <div class="empty" id="loading">Loading call summary...</div>
 </div>
 <script>
-var MOOD_EMOJIS = {happy:'😊',sad:'😢',tender:'🥹',angry:'😡',anxious:'😰',tired:'😴',neutral:'🙂'};
-var MOOD_LABELS = {happy:'happy',sad:'sad',tender:'tender',angry:'angry',anxious:'anxious',tired:'tired',neutral:'calm'};
-var sessionId = window.location.pathname.split('/').pop();
+var MOOD_EMOJIS={happy:'😊',sad:'😢',tender:'🥹',angry:'😡',anxious:'😰',tired:'😴',neutral:'🙂'};
+var MOOD_LABELS={happy:'happy',sad:'sad',tender:'tender',angry:'angry',anxious:'anxious',tired:'tired',neutral:'calm'};
+var sessionId=window.location.pathname.split('/').pop();
 
-async function loadSummary() {
-  try {
-    var resp = await fetch('/api/call/summary/' + sessionId);
-    if (!resp.ok) { document.getElementById('loading').textContent = 'Call not found'; return; }
-    var d = await resp.json();
+async function loadSummary(){
+  try{
+    var resp=await fetch('/api/call/summary/'+sessionId);
+    if(!resp.ok){document.getElementById('loading').textContent='Call not found';return;}
+    var d=await resp.json();
     renderSummary(d);
-  } catch(e) {
-    document.getElementById('loading').textContent = 'Failed to load: ' + e.message;
+  }catch(e){
+    document.getElementById('loading').textContent='Failed to load: '+e.message;
   }
 }
 
-function renderSummary(d) {
-  var dur = d.duration_seconds || 0;
-  var mm = String(Math.floor(dur/60)).padStart(2,'0');
-  var ss = String(dur%60).padStart(2,'0');
-  var turns = d.total_turns || 0;
-  var mood = d.dominant_emotion || 'neutral';
-  var emoji = MOOD_EMOJIS[mood] || '🙂';
-  var transcript = d.transcript || [];
-  var breakpoints = d.emotion_breakpoints || [];
-  var diary = d.voice_diary || '';
+function renderSummary(d){
+  var dur=d.duration_seconds||0;
+  var mm=String(Math.floor(dur/60)).padStart(2,'0');
+  var ss=String(dur%60).padStart(2,'0');
+  var turns=d.total_turns||0;
+  var mood=d.user_annotated_mood||d.dominant_emotion||'neutral';
+  var emoji=MOOD_EMOJIS[mood]||'🙂';
+  var transcript=d.transcript||[];
+  var breakpoints=d.emotion_breakpoints||[];
+  var diary=d.voice_diary||'';
 
-  var html = '';
+  var html='';
 
-  // Hero
-  html += '<div class="hero">';
-  html += '<div class="hero-label">call ended</div>';
-  html += '<div class="hero-title">Eunoia</div>';
-  html += '<div class="hero-duration">' + mm + ':' + ss + '</div>';
-  html += '<div class="hero-sub">' + turns + ' turns</div>';
-  html += '</div>';
+  html+='<div class="hero">';
+  html+='<div class="hero-label">call ended</div>';
+  html+='<div class="hero-title">εὔνοια</div>';
+  html+='<div class="hero-duration">'+mm+':'+ss+'</div>';
+  html+='<div class="hero-sub">'+turns+' turns</div>';
+  html+='</div>';
 
-  // Mood
-  html += '<div class="mood-section">';
-  html += '<div class="mood-badge"><span class="mood-emoji">' + emoji + '</span> mostly ' + (MOOD_LABELS[mood]||mood) + '</div>';
-  html += '<div class="mood-hint">how did this call feel?</div>';
-  html += '<div class="mood-select" id="moodSelect">';
-  Object.keys(MOOD_EMOJIS).forEach(function(m) {
-    var cls = m === mood ? 'mood-option active' : 'mood-option';
-    html += '<button class="' + cls + '" data-mood="' + m + '" onclick="selectMood(this)">' + MOOD_EMOJIS[m] + ' ' + (MOOD_LABELS[m]||m) + '</button>';
+  html+='<div class="mood-section">';
+  html+='<div class="mood-badge" id="moodBadge"><span class="mood-emoji">'+emoji+'</span> mostly '+(MOOD_LABELS[mood]||mood)+'</div>';
+  html+='<div class="mood-hint">how did this call feel?</div>';
+  html+='<div class="mood-select">';
+  Object.keys(MOOD_EMOJIS).forEach(function(m){
+    var cls=m===mood?'mood-option active':'mood-option';
+    html+='<button class="'+cls+'" data-mood="'+m+'" onclick="selectMood(this)">'+MOOD_EMOJIS[m]+' '+(MOOD_LABELS[m]||m)+'</button>';
   });
-  html += '</div></div>';
+  html+='</div>';
+  html+='<div class="mood-saved" id="moodSaved">saved ✓</div>';
+  html+='</div>';
 
-  // Emotion breakpoints
-  if (breakpoints.length > 0) {
-    html += '<div class="card"><h3>Emotion Shifts</h3><div class="timeline">';
-    breakpoints.forEach(function(bp) {
-      html += '<div class="tl-item negative">';
-      html += '<div class="tl-time">' + (bp.time_str||'') + '</div>';
-      html += '<div class="tl-shift">' + bp.from_emotion + ' \u2192 ' + bp.to_emotion + '</div>';
-      html += '<div class="tl-trigger">\u201c' + (bp.trigger_text||'').substring(0,60) + '\u201d</div>';
-      html += '</div>';
+  if(breakpoints.length>0){
+    html+='<div class="card"><h3>Emotion Shifts</h3><div class="timeline">';
+    breakpoints.forEach(function(bp){
+      html+='<div class="tl-item">';
+      html+='<div class="tl-time">'+(bp.time_str||'')+'</div>';
+      html+='<div class="tl-shift">'+bp.from_emotion+' → '+bp.to_emotion+'</div>';
+      html+='<div class="tl-trigger">“'+(bp.trigger_text||'').substring(0,60)+'”</div>';
+      html+='</div>';
     });
-    html += '</div></div>';
+    html+='</div></div>';
   }
 
-  // Transcript
-  if (transcript.length > 0) {
-    html += '<div class="card"><h3>Conversation</h3><div class="transcript-list">';
-    transcript.forEach(function(t) {
-      var roleClass = t.role === 'user' ? 'user' : 'assistant';
-      var roleName = t.role === 'user' ? 'You' : 'Him';
-      html += '<div class="msg">';
-      html += '<div class="msg-role ' + roleClass + '">' + roleName;
-      if (t.emotion_label && t.role === 'user') {
-        html += '<span class="msg-emotion">' + (MOOD_EMOJIS[t.emotion_label]||'') + ' ' + t.emotion_label + '</span>';
+  if(transcript.length>0){
+    html+='<div class="card"><h3>Conversation</h3><div class="transcript-list">';
+    transcript.forEach(function(t){
+      var roleClass=t.role==='user'?'user':'assistant';
+      var roleName=t.role==='user'?'You':'Him';
+      html+='<div class="msg">';
+      html+='<div class="msg-role '+roleClass+'">'+roleName;
+      if(t.emotion_label&&t.role==='user'){
+        html+='<span class="msg-emotion">'+(MOOD_EMOJIS[t.emotion_label]||'')+' '+t.emotion_label+'</span>';
       }
-      html += '</div>';
-      html += '<div class="msg-text">' + escapeHtml(t.text || '') + '</div>';
-      html += '</div>';
+      html+='</div>';
+      html+='<div class="msg-text">'+escapeHtml(t.text||'')+'</div>';
+      html+='</div>';
     });
-    html += '</div></div>';
+    html+='</div></div>';
   }
 
-  // Voice diary
-  if (diary) {
-    html += '<div class="card"><h3>Voice Diary</h3><div class="diary-block">' + escapeHtml(diary) + '</div></div>';
+  if(diary){
+    html+='<div class="card"><h3>Voice Diary</h3><div class="diary-block">'+escapeHtml(diary)+'</div></div>';
   }
 
-  // Actions
-  html += '<div class="callback-msg">he wants to hear your voice again</div>';
-  html += '<div class="actions">';
-  html += '<button class="action-btn primary" onclick="callAgain()">\ud83d\udcde Call again</button>';
-  html += '<button class="action-btn secondary" onclick="goHome()">Back to home</button>';
-  html += '</div>';
+  html+='<div class="callback-msg">he wants to hear your voice again</div>';
+  html+='<div class="actions">';
+  html+='<button class="action-btn primary" onclick="callAgain()">📞 Call again</button>';
+  html+='<button class="action-btn secondary" onclick="goHome()">Back to home</button>';
+  html+='</div>';
 
-  document.getElementById('wrap').innerHTML = html;
+  document.getElementById('wrap').innerHTML=html;
 }
 
-function selectMood(btn) {
+async function selectMood(btn){
   document.querySelectorAll('.mood-option').forEach(function(b){b.classList.remove('active');});
   btn.classList.add('active');
-  var mood = btn.getAttribute('data-mood');
-  var badge = document.querySelector('.mood-badge');
-  if (badge) badge.innerHTML = '<span class="mood-emoji">' + (MOOD_EMOJIS[mood]||'\ud83d\ude42') + '</span> mostly ' + (MOOD_LABELS[mood]||mood);
+  var mood=btn.getAttribute('data-mood');
+  var badge=document.getElementById('moodBadge');
+  if(badge)badge.innerHTML='<span class="mood-emoji">'+(MOOD_EMOJIS[mood]||'🙂')+'</span> mostly '+(MOOD_LABELS[mood]||mood);
+  
+  // Persist to backend
+  try{
+    var resp=await fetch('/api/call/summary/'+sessionId+'/mood',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mood:mood})
+    });
+    if(resp.ok){
+      var saved=document.getElementById('moodSaved');
+      if(saved){
+        saved.classList.add('show');
+        setTimeout(function(){saved.classList.remove('show');},2000);
+      }
+    }
+  }catch(e){
+    console.error('Failed to save mood:',e);
+  }
 }
 
-function callAgain() {
-  window.location.href = '/';
-}
-
-function goHome() {
-  window.location.href = '/';
-}
-
-function escapeHtml(s) {
-  var d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
-}
+function callAgain(){window.location.href='/';}
+function goHome(){window.location.href='/';}
+function escapeHtml(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
 
 loadSummary();
 </script>
